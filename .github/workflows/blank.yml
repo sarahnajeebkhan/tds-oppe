@@ -1,0 +1,143 @@
+name: Matrix Build with Artifact Management (f67cbbc)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  matrix-build:
+    name: Build on ${{ matrix.os }} with Node ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
+    
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: [18, 20]
+        include:
+          - os: ubuntu-latest
+            node-version: 18
+            artifact-suffix: "linux-lts"
+          - os: macos-latest
+            node-version: 20
+            artifact-suffix: "macos-current"
+          - os: windows-latest
+            node-version: 20
+            artifact-suffix: "windows-current"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Step identifier as required
+      - name: matrix-f67cbbc
+        run: |
+          echo "Running build for OS: ${{ matrix.os }}"
+          echo "Node version: ${{ matrix.node-version }}"
+          echo "Artifact suffix: ${{ matrix.artifact-suffix }}"
+      
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      
+      - name: Display environment info
+        run: |
+          echo "OS: ${{ runner.os }}"
+          node --version
+          npm --version
+        shell: bash
+      
+      - name: Generate build artifact
+        run: |
+          mkdir -p build-output
+          echo "Build for ${{ matrix.os }} using Node ${{ matrix.node-version }}" > build-output/info.txt
+          echo "Artifact: build-f67cbbc-${{ matrix.artifact-suffix }}" >> build-output/info.txt
+          echo "Git SHA: ${{ github.sha }}" >> build-output/info.txt
+          echo "Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> build-output/info.txt
+        shell: bash
+
+      - name: Create metadata file
+        run: |
+          cat > build-output/metadata.json << EOF
+          {
+            "os": "${{ matrix.os }}",
+            "nodeVersion": "${{ matrix.node-version }}",
+            "artifactSuffix": "${{ matrix.artifact-suffix }}",
+            "buildTime": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
+            "gitSha": "${{ github.sha }}",
+            "workflow": "${{ github.workflow }}"
+          }
+          EOF
+        shell: bash
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-f67cbbc-${{ matrix.artifact-suffix }}
+          path: build-output/
+          retention-days: 14
+          if-no-files-found: error
+
+  verify-artifacts:
+    name: Verify Artifacts and Repository
+    needs: matrix-build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check README.md exists and contains email
+        run: |
+          if [ ! -f "README.md" ]; then
+            echo "❌ README.md not found!"
+            exit 1
+          fi
+
+          if ! grep -E -qi "[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}" README.md; then
+            echo "❌ No email address found in README.md"
+            exit 1
+          fi
+
+          echo "✅ README.md contains an email address."
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+
+      - name: List artifacts
+        run: |
+          echo "Downloaded artifacts:"
+          ls -la all-artifacts/
+
+      - name: Validate artifact count and contents
+        run: |
+          ARTIFACT_COUNT=$(ls -1 all-artifacts/ | grep '^build-f67cbbc' | wc -l)
+          echo "Found $ARTIFACT_COUNT build-f67cbbc artifacts"
+          if [ "$ARTIFACT_COUNT" -lt 3 ]; then
+            echo "❌ Expected at least 3 artifacts, found $ARTIFACT_COUNT"
+            exit 1
+          fi
+
+          echo "Checking that all artifacts have non-empty files..."
+          find all-artifacts -type f | while read file; do
+            if [ ! -s "$file" ]; then
+              echo "❌ Empty file found: $file"
+              exit 1
+            fi
+          done
+
+          echo "✅ All artifacts contain non-empty files."
+
+      - name: Summary report
+        run: |
+          echo "# Matrix Build Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Artifacts generated:" >> $GITHUB_STEP_SUMMARY
+          ls -1 all-artifacts/ >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Total build-f67cbbc artifacts:** $(ls -1 all-artifacts/ | grep '^build-f67cbbc' | wc -l)" >> $GITHUB_STEP_SUMMARY
